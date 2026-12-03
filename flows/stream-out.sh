@@ -37,7 +37,8 @@
 #   --bin DIR             where the engines are (default: PATH)
 #
 # Next to --output it writes <name>.routed.odb, <name>.coloured.odb (when anything was coloured),
-# <name>.color-masks.json and <name>.layers.json.
+# <name>.color-masks.json, <name>.color-masks.events.jsonl (the log: one event per finding, the
+# causes before what follows from them) and <name>.layers.json.
 #
 # EXIT STATUS: 0 written and every check clean · 1 written, with colour findings standing (same-mask
 # spacing, off-track or wrong-way shapes, odd cycles: see <name>.color-masks.json) · 2 bad input or
@@ -88,12 +89,42 @@ LEF_ARGS=(); for f in "${LEFS[@]}"; do LEF_ARGS+=(--lef "$f"); done
 GDS_ARGS=(); for f in "${CELLS[@]}"; do GDS_ARGS+=(--gds "$f"); done
 PAIRS=(); [ -n "$ALLOWED" ] && PAIRS=(--allowed-pairs "$ALLOWED")
 
+# An event log (JSONL, kept whole in its file) as text on stderr: every line but the colour
+# findings, and of those the first 20. They come causes first, so the top of the list is where to
+# start. A line that is not an event is shown as it is.
+show_events() {
+  "$PY" - "$1" >&2 <<'PY'
+import json, sys
+shown = more = 0
+for line in open(sys.argv[1], errors="replace"):
+    line = line.rstrip("\n")
+    try:
+        e = json.loads(line)
+        sev, code, msg = e["severity"], e.get("code") or "", e["raw_msg"]
+    except (ValueError, KeyError, TypeError):
+        print("  " + line)
+        continue
+    if code.startswith("ODB-MASK-") and code != "ODB-MASK-DONE":
+        shown += 1
+        if shown > 20:
+            more += 1
+            continue
+    elif more:
+        print(f"  ... {more} more finding(s) in {sys.argv[1]}")
+        more = 0
+    print(f"  [{sev.upper()} {code}] {msg}")
+if more:
+    print(f"  ... {more} more finding(s) in {sys.argv[1]}")
+PY
+}
+
 step "color-masks — mask colours on the multi-patterned routing layers"
 runq "$ODB" import "${LEF_ARGS[@]}" --def "$DEF" --output "$BASE.routed.odb"
 # The colour step refuses (exit 3) a shape it leaves uncoloured; that ends the run here.
 rc=0
-"$ODB" color-masks --input "$BASE.routed.odb" --output "$BASE.coloured.odb" --lef "${LEFS[0]}" \
-  ${COLOUR_OPTS[@]+"${COLOUR_OPTS[@]}"} --require-coloured --report "$BASE.color-masks.json" > /dev/null 2> >(sed 's/^/  /' >&2) || rc=$?
+VYGES_LOG_FORMAT=json "$ODB" color-masks --input "$BASE.routed.odb" --output "$BASE.coloured.odb" --lef "${LEFS[0]}" \
+  ${COLOUR_OPTS[@]+"${COLOUR_OPTS[@]}"} --require-coloured --report "$BASE.color-masks.json" > /dev/null 2> "$BASE.color-masks.events.jsonl" || rc=$?
+show_events "$BASE.color-masks.events.jsonl"
 if [ "$rc" = 3 ]; then
   echo "REFUSED: a shape on a multi-patterned layer has no mask colour; see $BASE.color-masks.json" >&2
   exit 3
