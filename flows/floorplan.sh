@@ -45,7 +45,8 @@
 #   --tap-distance UM     spacing between taps     (default 13)
 #   --rail   L:W          followpin rail, layer and width       (default met1:0.48)
 #   --vstripe L:W:P:O     vertical strap: layer, width, pitch, offset   (default met4:1.6:153.6:16.32)
-#   --hstripe L:W:P:O     horizontal strap, same shape                  (default met5:1.6:153.18:16.65)
+#   --hstripe L:W:P:O     horizontal strap, same shape                  (default met5:1.6:153.18:16.65);
+#                         none = vertical straps only, for a block whose top layer the chip uses
 #   --no-pdn-pins         keep the straps off the block's pins (default: the vertical and horizontal
 #                         strap layers become each supply's block pins, as an open flow's grid does)
 #   --macro-lef FILE      a hard macro's LEF, read after the cell library (repeatable)
@@ -197,7 +198,7 @@ a = dict(zip(k, sys.argv[2:]))
 a["pin_power"], a["pin_ground"] = a["pin_power"].split(), a["pin_ground"].split()
 a["macro_halo"] = a["macro_halo"].split()
 # the layers whose straps become the supplies' block pins: the two strap layers, or none
-a["pdn_pins"] = [a["vstripe"].split(":")[0], a["hstripe"].split(":")[0]] if a["pdn_pins"] == "1" else []
+a["pdn_pins"] = [a[k].split(":")[0] for k in ("vstripe", "hstripe") if a[k] != "none"] if a["pdn_pins"] == "1" else []
 json.dump(a, open(sys.argv[1], "w"), indent=1)
 PY
 echo "pdk:     $PDK · $LIB · $(dirname "$(dirname "$TLEF")")"
@@ -291,12 +292,16 @@ if [ -n "$MACRO_GRID" ]; then
   [ -z "$MPIN" ] || MGRID+=(--connect "$MPIN,$VL::::::::")
 fi
 PINS=(); [ "$PDN_PINS" = 1 ] && PINS=(--pins "$VL,$HL")
+HSTR=(--stripe "$HL:$HW:$HP:$HO:core:0:::::") HCON=(--connect "$VL,$HL::::::::")
+if [ "$HSTRIPE" = none ]; then
+  [ -z "$MACRO_GRID" ] || { echo "error: --hstripe none cannot power macros (--macro-grid needs both strap layers)." >&2; exit 2; }
+  HSTR=() HCON=(); [ "$PDN_PINS" = 1 ] && PINS=(--pins "$VL")
+fi
 "$PDN" generate "$OUT/5.connected.odb" --out-def "$OUT/6.floorplan.def" \
        --power "$POWER" --ground "$GROUND" --voltage-domains CORE --grid stdcell:core \
        --followpins "$RL:core:$RW" \
        --stripe "$VL:$VW:$VP:$VO:core:0:::::" \
-       --stripe "$HL:$HW:$HP:$HO:core:0:::::" \
-       --connect "$RL,$VL::::::::" --connect "$VL,$HL::::::::" "${MGRID[@]}" "${PINS[@]}" --trim 1 \
+       "${HSTR[@]}" --connect "$RL,$VL::::::::" "${HCON[@]}" "${MGRID[@]}" "${PINS[@]}" --trim 1 \
        > "$OUT/6.pdn.json" 2> "$OUT/6.pdn.log"
 sed 's/^/  /' "$OUT/6.pdn.log" "$OUT/6.pdn.json"
 
