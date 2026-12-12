@@ -243,22 +243,22 @@ step "1 · import — LEF + Verilog into a database"
 MLEF=()
 for f in "${MACRO_LEFS[@]}"; do MLEF+=(--lef "$f"); done
 "$ODB" import --lef "$TLEF" --lef "$CLEF" "${MLEF[@]}" --verilog "$SRC" \
-              --output "$OUT/1.handoff.odb" 2>&1 | sed 's/^/  /'
+              --output "$OUT/1.handoff.odb" 2>&1 | sed -u 's/^/  /'
 
 # 2 ── the floorplan ─────────────────────────────────────────────────────────────────────────
 step "2 · ifp — die, core and rows"
 "$IFP" run "$OUT/1.handoff.odb" --die-area "$DIE" --core-area "$CORE" --site "$SITE" \
-       --out-odb "$OUT/2.floorplan.odb" 2>&1 | sed 's/^/  /'
+       --out-odb "$OUT/2.floorplan.odb" 2>&1 | sed -u 's/^/  /'
 
 step "3 · ifp make-tracks — routing tracks from the technology's own pitches"
-"$IFP" make-tracks "$OUT/2.floorplan.odb" --out-odb "$OUT/3.tracks.odb" 2>&1 | sed 's/^/  /'
+"$IFP" make-tracks "$OUT/2.floorplan.odb" --out-odb "$OUT/3.tracks.odb" 2>&1 | sed -u 's/^/  /'
 
 # 3m ── hard macros, placed and fixed before the rows are cut around them ─────────────────────
 TAPIN=$OUT/3.tracks.odb
 if [ -n "$MACRO_PLACEMENT" ]; then
   step "3m · macro placement — each macro where $MACRO_PLACEMENT puts it, fixed"
   "$ODB" manual-macro-placement --input "$OUT/3.tracks.odb" --output "$OUT/3m.macros.odb" \
-         --placement "$MACRO_PLACEMENT" --fixed 2>&1 | sed 's/^/  /'
+         --placement "$MACRO_PLACEMENT" --fixed 2>&1 | sed -u 's/^/  /'
   [ "${PIPESTATUS[0]}" -eq 0 ] || { echo "macro placement failed" >&2; exit 1; }
   TAPIN=$OUT/3m.macros.odb
 fi
@@ -268,7 +268,7 @@ step "4 · tap — cut the rows, place endcaps and well taps"
 HALO=()
 if [ -n "$MACRO_HALO" ]; then read -r HX HY <<<"$MACRO_HALO"; HALO=(--halo-width-x "$HX" --halo-width-y "$HY"); fi
 "$TAP" tapcell "$TAPIN" --tapcell-master "$TAPCELL" --endcap-master "$ENDCAP" \
-       --distance "$TAPDIST" "${HALO[@]}" --out-odb "$OUT/4.tap.odb" 2>&1 | sed 's/^/  /'
+       --distance "$TAPDIST" "${HALO[@]}" --out-odb "$OUT/4.tap.odb" 2>&1 | sed -u 's/^/  /'
 
 # 5 ── the supply nets ───────────────────────────────────────────────────────────────────────
 # Without this there are no supply nets to build a grid on, and step 6 has nothing to do.
@@ -277,7 +277,7 @@ CONNECT=()
 for re in "${PIN_POWER[@]}";  do CONNECT+=(--connect "$POWER:$re:.*:power");   done
 for re in "${PIN_GROUND[@]}"; do CONNECT+=(--connect "$GROUND:$re:.*:ground"); done
 "$PDN" global-connect "$OUT/4.tap.odb" "${CONNECT[@]}" \
-       --out-odb "$OUT/5.connected.odb" 2>&1 | sed 's/^/  /'
+       --out-odb "$OUT/5.connected.odb" 2>&1 | sed -u 's/^/  /'
 
 # 6 ── the power grid ────────────────────────────────────────────────────────────────────────
 step "6 · pdn generate — rails, straps and the vias between them"

@@ -168,7 +168,7 @@ timing() {
 
 step "2b · timing — after global placement, wires estimated from it"
 def_to_odb "$PLACED" "$OUT/p2.gpl.odb"
-timing --odb "$OUT/p2.gpl.odb" --label m1.gpl 2>&1 | sed 's/^/  /'
+timing --odb "$OUT/p2.gpl.odb" --label m1.gpl 2>&1 | sed -u 's/^/  /'
 [ "${PIPESTATUS[0]}" -eq 0 ] || exit 2
 
 # 3 ── electrical repair ─────────────────────────────────────────────────────────────────────
@@ -274,7 +274,7 @@ if [ "$rc" -eq 0 ]; then
   FINAL=$OUT/p7.legal.odb
 
   step "9 · timing — the clock tree built, every clock propagated"
-  timing --odb "$FINAL" --propagated --label m2.cts 2>&1 | sed 's/^/  /'
+  timing --odb "$FINAL" --propagated --label m2.cts 2>&1 | sed -u 's/^/  /'
   [ "${PIPESTATUS[0]}" -eq 0 ] || exit 2
 fi
 
@@ -317,7 +317,7 @@ if [ "$rc" -eq 0 ] && [ "$SKIP_TIMING_REPAIR" = 0 ] && [ "$trc" -eq 0 ]; then
   [ "$crc" -eq 0 ] || exit "$crc"
   FINAL=$OUT/p10.legal.odb
   step "13 · timing — after the timing repair"
-  timing --odb "$FINAL" --propagated --label m3.rt 2>&1 | sed 's/^/  /'
+  timing --odb "$FINAL" --propagated --label m3.rt 2>&1 | sed -u 's/^/  /'
   [ "${PIPESTATUS[0]}" -eq 0 ] || exit 2
 fi
 
