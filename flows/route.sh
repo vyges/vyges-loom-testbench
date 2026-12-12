@@ -215,7 +215,7 @@ cat > "$OUT/r1.grt.job.json" <<EOF
 {"db": "$IN_ODB",
  "steps": [{"cmd": "set_routing_layers", "signal": ["$MINL", "$MAXL"], "clock": ["$MINL", "$MAXL"]},
            {"cmd": "global_adjustment", "value": $ADJ},
-           {"cmd": "global_route", "allow_congestion": $CONGEST},
+           {"cmd": "global_route", "verbose": true, "allow_congestion": $CONGEST},
            $REPAIR
            {"cmd": "write_guides", "path": "$OUT/r1.guides"},
            {"cmd": "write_db", "path": "$OUT/r1.grt.odb"}]}
@@ -291,7 +291,7 @@ EOF
 {"db": "$OUT/r1d.legal.odb",
  "steps": [{"cmd": "set_routing_layers", "signal": ["$MINL", "$MAXL"], "clock": ["$MINL", "$MAXL"]},
            {"cmd": "global_adjustment", "value": $ADJ},
-           {"cmd": "global_route", "allow_congestion": $CONGEST},
+           {"cmd": "global_route", "verbose": true, "allow_congestion": $CONGEST},
            {"cmd": "write_guides", "path": "$OUT/r1f.guides"},
            {"cmd": "write_db", "path": "$OUT/r1f.grt.odb"}]}
 EOF
