@@ -211,9 +211,13 @@ echo "  $(jget "$OUT/p5.check.json" status): $(jget "$OUT/p5.check.json" violati
 
 # 6 ── the clock tree ────────────────────────────────────────────────────────────────────────
 step "6 · cts — clock tree synthesis"
+# Both RC layers: the longest wire a buffer may drive comes from the SIGNAL wires' resistance, and it
+# is the distance past which a clock gate is cloned. Without it that distance is 0 and every gated
+# register gets a clock gate of its own.
 cat > "$OUT/p6.cts.job.json" <<EOF
 {"steps": [{"cmd": "read_db", "args": ["$OUT/p4.legal.odb"]},
            {"cmd": "read_liberty", "args": ["$LIBERTY"]}, $(macro_lib_steps)$(dont_use_step) {"cmd": "read_sdc", "args": ["$SDC"]},
+           {"cmd": "set_wire_rc", "args": ["-signal", "-layer", "$SIG_RC"]},
            {"cmd": "set_wire_rc", "args": ["-clock", "-layer", "$CLK_RC"]},
            {"cmd": "clock_tree_synthesis", "args": ["-root_buf", "$ROOTBUF", "-buf_list", "$CLKBUFS"]}],
  "write_db": "$OUT/p6.cts.odb"}
