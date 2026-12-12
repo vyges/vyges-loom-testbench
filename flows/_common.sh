@@ -25,6 +25,12 @@ done
 # job or Tcl are read by that engine from ITS working directory, not the script's: a relative
 # --out of build became build/build/p0.design.sdc for the placement timer.
 abspath() { case $1 in /*) printf '%s\n' "$1" ;; *) printf '%s/%s\n' "$(cd "$(dirname "$1")" && pwd)" "$(basename "$1")" ;; esac; }
+# The hard macros' views, the same: they go into the same jobs.
+macros_abspath() {
+  local i
+  for i in "${!MACRO_LEFS[@]}"; do MACRO_LEFS[i]=$(abspath "${MACRO_LEFS[i]}"); done
+  for i in "${!MACRO_LIBS[@]}"; do MACRO_LIBS[i]=$(abspath "${MACRO_LIBS[i]}"); done
+}
 
 # Resolve every engine once and say where it came from: a flow that silently picks up a different
 # build than the reader expects is the hardest kind of difference to chase.

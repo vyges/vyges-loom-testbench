@@ -120,6 +120,7 @@ pdk_resolve
 dont_use_resolve
 mkdir -p "$OUT"
 OUT=$(abspath "$OUT"); [ -n "$SDC" ] && SDC=$(abspath "$SDC")
+macros_abspath
 DESIGN=$(awk '/^DESIGN /{print $2; exit}' "$DEF")
 step "$DESIGN — placement, from $DEF"
 echo "pdk:     $PDK · $LIB · $CORNER"

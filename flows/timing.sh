@@ -92,6 +92,7 @@ STA=$(eng sta-si)
 pdk_resolve
 mkdir -p "$OUT"
 OUT=$(abspath "$OUT"); [ -n "$SDC" ] && SDC=$(abspath "$SDC")
+macros_abspath
 OUT=$(cd "$OUT" && pwd)
 if [ -n "$IN_ODB" ]; then
   # the placed database's netlist, as the timer reads a netlist
@@ -135,8 +136,9 @@ if [ -n "$IN_ODB" ]; then
   CLKS=$("$PY" - "$SDC" <<'PY'
 import json, re, sys
 srcs = []
-for m in re.finditer(r"create_clock\b[^\n]*\[get_ports\s+\{?([^\]\}]+)\}?\]", open(sys.argv[1]).read()):
-    srcs += m.group(1).split()
+# a braced name may carry a bus index: {jtag_i[3]}
+for m in re.finditer(r"create_clock\b[^\n]*\[get_ports\s+(?:\{([^}]*)\}|([^\]]+))\]", open(sys.argv[1]).read()):
+    srcs += (m.group(1) or m.group(2)).split()
 print(", ".join(json.dumps(s) for s in srcs))
 PY
 )

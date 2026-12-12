@@ -150,6 +150,7 @@ ODB=$(eng opendb); GRT=$(eng grt); DRT=$(eng drt); ANT=$(eng ant); DPL=$(eng dpl
 supply_rules
 mkdir -p "$OUT"
 OUT=$(abspath "$OUT"); [ -n "$SDC" ] && SDC=$(abspath "$SDC")
+macros_abspath
 if [ -n "$IN_DEF" ]; then
   [ -f "$IN_DEF" ] || { echo "error: no such DEF: $IN_DEF" >&2; exit 2; }
   pdk_resolve

@@ -53,9 +53,11 @@
 #                         N S W E FN FS FW FE), each fixed (FIRM) where it is put
 #   --macro-halo 'X Y'    keep-out around each macro, in microns, where the rows are cut
 #                         (default: the tap engine's)
-#   --macro-grid 'CELLS:H:V'  a power grid on each macro whose cell matches the regex CELLS: halo H
-#                         V microns, starting with power, the vertical and horizontal strap layers
-#                         connected (the macro's own supply pins carry it)
+#   --macro-grid 'CELLS:H:V[:PIN_LAYER]'  a power grid on each macro whose cell matches the regex
+#                         CELLS: halo H V microns, starting with power, the vertical and horizontal
+#                         strap layers connected (the macro's own supply pins carry it). PIN_LAYER
+#                         names the layer of those pins when it lies below the strap layers: the
+#                         vertical straps crossing the macro are then connected down to it
 #   --strip-physical      drop fillers, decaps, taps and diodes from a POST-PnR netlist first
 #   --check-def FILE      compare the rows and tracks produced against a reference DEF; exit 1 if they differ
 #   --out DIR             where to write (default ./build)
@@ -284,8 +286,9 @@ IFS=: read -r VL VW VP VO <<<"$VSTRIPE"
 IFS=: read -r HL HW HP HO <<<"$HSTRIPE"
 MGRID=()
 if [ -n "$MACRO_GRID" ]; then
-  IFS=: read -r MCELLS MH MV <<<"$MACRO_GRID"
+  IFS=: read -r MCELLS MH MV MPIN <<<"$MACRO_GRID"
   MGRID=(--grid "macro:macro:c=$MCELLS:$MH,$MV" --starts-with power --connect "$VL,$HL::::::::")
+  [ -z "$MPIN" ] || MGRID+=(--connect "$MPIN,$VL::::::::")
 fi
 PINS=(); [ "$PDN_PINS" = 1 ] && PINS=(--pins "$VL,$HL")
 "$PDN" generate "$OUT/5.connected.odb" --out-def "$OUT/6.floorplan.def" \
