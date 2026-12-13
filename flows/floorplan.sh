@@ -59,6 +59,7 @@
 #                         strap layers connected (the macro's own supply pins carry it). PIN_LAYER
 #                         names the layer of those pins when it lies below the strap layers: the
 #                         vertical straps crossing the macro are then connected down to it
+#                         Repeatable: one grid for each kind of macro
 #   --strip-physical      drop fillers, decaps, taps and diodes from a POST-PnR netlist first
 #   --check-def FILE      compare the rows and tracks produced against a reference DEF; exit 1 if they differ
 #   --out DIR             where to write (default ./build)
@@ -80,7 +81,7 @@ TAPCELL=sky130_fd_sc_hd__tapvpwrvgnd_1 ENDCAP=sky130_fd_sc_hd__decap_3 TAPDIST=1
 RAIL=met1:0.48 VSTRIPE=met4:1.6:153.6:16.32 HSTRIPE=met5:1.6:153.18:16.65
 STRIP=0 CHECKDEF= PDN_PINS=1 OUT=build BIN=${VYGES_BIN:-}
 PIN_POWER=() PIN_GROUND=()
-MACRO_LEFS=() MACRO_PLACEMENT= MACRO_HALO= MACRO_GRID=
+MACRO_LEFS=() MACRO_PLACEMENT= MACRO_HALO= MACRO_GRIDS=()
 
 while [ $# -gt 0 ]; do
   case $1 in
@@ -105,7 +106,7 @@ while [ $# -gt 0 ]; do
     --macro-lef)   MACRO_LEFS+=("$2"); shift 2 ;;
     --macro-placement) MACRO_PLACEMENT=$2; shift 2 ;;
     --macro-halo)  MACRO_HALO=$2; shift 2 ;;
-    --macro-grid)  MACRO_GRID=$2; shift 2 ;;
+    --macro-grid)  MACRO_GRIDS+=("$2"); shift 2 ;;
     --no-pdn-pins) PDN_PINS=0; shift ;;
     --strip-physical) STRIP=1; shift ;;
     --check-def)   CHECKDEF=$2; shift 2 ;;
@@ -191,7 +192,7 @@ step() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 step "$DESIGN — die [$DIE], core [$CORE], site $SITE"
 # Every setting the steps below use, so a run can be replayed (e.g. by another flow, to compare).
 "$PY" - "$OUT/0.floorplan.args.json" "$DIE" "$CORE" "$SITE" "$TAPCELL" "$ENDCAP" "$TAPDIST" "$POWER" "$GROUND" \
-  "$RAIL" "$VSTRIPE" "$HSTRIPE" "${PIN_POWER[*]}" "${PIN_GROUND[*]}" "$MACRO_PLACEMENT" "$MACRO_HALO" "$MACRO_GRID" "$PDN_PINS" <<'PY'
+  "$RAIL" "$VSTRIPE" "$HSTRIPE" "${PIN_POWER[*]}" "${PIN_GROUND[*]}" "$MACRO_PLACEMENT" "$MACRO_HALO" "${MACRO_GRIDS[*]:-}" "$PDN_PINS" <<'PY'
 import json, sys
 k = "die core site tapcell endcap tap_distance power ground rail vstripe hstripe pin_power pin_ground macro_placement macro_halo macro_grid pdn_pins".split()
 a = dict(zip(k, sys.argv[2:]))
@@ -285,16 +286,17 @@ step "6 · pdn generate — rails, straps and the vias between them"
 IFS=: read -r RL RW <<<"$RAIL"
 IFS=: read -r VL VW VP VO <<<"$VSTRIPE"
 IFS=: read -r HL HW HP HO <<<"$HSTRIPE"
-MGRID=()
-if [ -n "$MACRO_GRID" ]; then
-  IFS=: read -r MCELLS MH MV MPIN <<<"$MACRO_GRID"
-  MGRID=(--grid "macro:macro:c=$MCELLS:$MH,$MV" --starts-with power --connect "$VL,$HL::::::::")
+MGRID=() MN=0
+for g in ${MACRO_GRIDS[@]+"${MACRO_GRIDS[@]}"}; do
+  IFS=: read -r MCELLS MH MV MPIN <<<"$g"
+  MN=$((MN+1)); N=macro; [ $MN = 1 ] || N=macro$MN    # a name of its own for each grid
+  MGRID+=(--grid "$N:macro:c=$MCELLS:$MH,$MV" --starts-with power --connect "$VL,$HL::::::::")
   [ -z "$MPIN" ] || MGRID+=(--connect "$MPIN,$VL::::::::")
-fi
+done
 PINS=(); [ "$PDN_PINS" = 1 ] && PINS=(--pins "$VL,$HL")
 HSTR=(--stripe "$HL:$HW:$HP:$HO:core:0:::::") HCON=(--connect "$VL,$HL::::::::")
 if [ "$HSTRIPE" = none ]; then
-  [ -z "$MACRO_GRID" ] || { echo "error: --hstripe none cannot power macros (--macro-grid needs both strap layers)." >&2; exit 2; }
+  [ ${#MACRO_GRIDS[@]} = 0 ] || { echo "error: --hstripe none cannot power macros (--macro-grid needs both strap layers)." >&2; exit 2; }
   HSTR=() HCON=(); [ "$PDN_PINS" = 1 ] && PINS=(--pins "$VL")
 fi
 "$PDN" generate "$OUT/5.connected.odb" --out-def "$OUT/6.floorplan.def" \
