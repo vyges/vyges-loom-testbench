@@ -45,7 +45,8 @@
 #   --tap-distance UM     spacing between taps     (default 13)
 #   --rail   L:W          followpin rail, layer and width       (default met1:0.48)
 #   --vstripe L:W:P:O     vertical strap: layer, width, pitch, offset   (default met4:1.6:153.6:16.32)
-#   --hstripe L:W:P:O     horizontal strap, same shape                  (default met5:1.6:153.18:16.65)
+#   --hstripe L:W:P:O     horizontal strap, same shape                  (default met5:1.6:153.18:16.65);
+#                         none = vertical straps only, for a block whose top layer the chip uses
 #   --no-pdn-pins         keep the straps off the block's pins (default: the vertical and horizontal
 #                         strap layers become each supply's block pins, as an open flow's grid does)
 #   --macro-lef FILE      a hard macro's LEF, read after the cell library (repeatable)
@@ -53,9 +54,12 @@
 #                         N S W E FN FS FW FE), each fixed (FIRM) where it is put
 #   --macro-halo 'X Y'    keep-out around each macro, in microns, where the rows are cut
 #                         (default: the tap engine's)
-#   --macro-grid 'CELLS:H:V'  a power grid on each macro whose cell matches the regex CELLS: halo H
-#                         V microns, starting with power, the vertical and horizontal strap layers
-#                         connected (the macro's own supply pins carry it)
+#   --macro-grid 'CELLS:H:V[:PIN_LAYER]'  a power grid on each macro whose cell matches the regex
+#                         CELLS: halo H V microns, starting with power, the vertical and horizontal
+#                         strap layers connected (the macro's own supply pins carry it). PIN_LAYER
+#                         names the layer of those pins when it lies below the strap layers: the
+#                         vertical straps crossing the macro are then connected down to it
+#                         Repeatable: one grid for each kind of macro
 #   --strip-physical      drop fillers, decaps, taps and diodes from a POST-PnR netlist first
 #   --check-def FILE      compare the rows and tracks produced against a reference DEF; exit 1 if they differ
 #   --out DIR             where to write (default ./build)
@@ -77,7 +81,7 @@ TAPCELL=sky130_fd_sc_hd__tapvpwrvgnd_1 ENDCAP=sky130_fd_sc_hd__decap_3 TAPDIST=1
 RAIL=met1:0.48 VSTRIPE=met4:1.6:153.6:16.32 HSTRIPE=met5:1.6:153.18:16.65
 STRIP=0 CHECKDEF= PDN_PINS=1 OUT=build BIN=${VYGES_BIN:-}
 PIN_POWER=() PIN_GROUND=()
-MACRO_LEFS=() MACRO_PLACEMENT= MACRO_HALO= MACRO_GRID=
+MACRO_LEFS=() MACRO_PLACEMENT= MACRO_HALO= MACRO_GRIDS=()
 
 while [ $# -gt 0 ]; do
   case $1 in
@@ -102,7 +106,7 @@ while [ $# -gt 0 ]; do
     --macro-lef)   MACRO_LEFS+=("$2"); shift 2 ;;
     --macro-placement) MACRO_PLACEMENT=$2; shift 2 ;;
     --macro-halo)  MACRO_HALO=$2; shift 2 ;;
-    --macro-grid)  MACRO_GRID=$2; shift 2 ;;
+    --macro-grid)  MACRO_GRIDS+=("$2"); shift 2 ;;
     --no-pdn-pins) PDN_PINS=0; shift ;;
     --strip-physical) STRIP=1; shift ;;
     --check-def)   CHECKDEF=$2; shift 2 ;;
@@ -188,14 +192,14 @@ step() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 step "$DESIGN — die [$DIE], core [$CORE], site $SITE"
 # Every setting the steps below use, so a run can be replayed (e.g. by another flow, to compare).
 "$PY" - "$OUT/0.floorplan.args.json" "$DIE" "$CORE" "$SITE" "$TAPCELL" "$ENDCAP" "$TAPDIST" "$POWER" "$GROUND" \
-  "$RAIL" "$VSTRIPE" "$HSTRIPE" "${PIN_POWER[*]}" "${PIN_GROUND[*]}" "$MACRO_PLACEMENT" "$MACRO_HALO" "$MACRO_GRID" "$PDN_PINS" <<'PY'
+  "$RAIL" "$VSTRIPE" "$HSTRIPE" "${PIN_POWER[*]}" "${PIN_GROUND[*]}" "$MACRO_PLACEMENT" "$MACRO_HALO" "${MACRO_GRIDS[*]:-}" "$PDN_PINS" <<'PY'
 import json, sys
 k = "die core site tapcell endcap tap_distance power ground rail vstripe hstripe pin_power pin_ground macro_placement macro_halo macro_grid pdn_pins".split()
 a = dict(zip(k, sys.argv[2:]))
 a["pin_power"], a["pin_ground"] = a["pin_power"].split(), a["pin_ground"].split()
 a["macro_halo"] = a["macro_halo"].split()
 # the layers whose straps become the supplies' block pins: the two strap layers, or none
-a["pdn_pins"] = [a["vstripe"].split(":")[0], a["hstripe"].split(":")[0]] if a["pdn_pins"] == "1" else []
+a["pdn_pins"] = [a[k].split(":")[0] for k in ("vstripe", "hstripe") if a[k] != "none"] if a["pdn_pins"] == "1" else []
 json.dump(a, open(sys.argv[1], "w"), indent=1)
 PY
 echo "pdk:     $PDK · $LIB · $(dirname "$(dirname "$TLEF")")"
@@ -241,22 +245,22 @@ step "1 · import — LEF + Verilog into a database"
 MLEF=()
 for f in "${MACRO_LEFS[@]}"; do MLEF+=(--lef "$f"); done
 "$ODB" import --lef "$TLEF" --lef "$CLEF" "${MLEF[@]}" --verilog "$SRC" \
-              --output "$OUT/1.handoff.odb" 2>&1 | sed 's/^/  /'
+              --output "$OUT/1.handoff.odb" 2>&1 | sed -u 's/^/  /'
 
 # 2 ── the floorplan ─────────────────────────────────────────────────────────────────────────
 step "2 · ifp — die, core and rows"
 "$IFP" run "$OUT/1.handoff.odb" --die-area "$DIE" --core-area "$CORE" --site "$SITE" \
-       --out-odb "$OUT/2.floorplan.odb" 2>&1 | sed 's/^/  /'
+       --out-odb "$OUT/2.floorplan.odb" 2>&1 | sed -u 's/^/  /'
 
 step "3 · ifp make-tracks — routing tracks from the technology's own pitches"
-"$IFP" make-tracks "$OUT/2.floorplan.odb" --out-odb "$OUT/3.tracks.odb" 2>&1 | sed 's/^/  /'
+"$IFP" make-tracks "$OUT/2.floorplan.odb" --out-odb "$OUT/3.tracks.odb" 2>&1 | sed -u 's/^/  /'
 
 # 3m ── hard macros, placed and fixed before the rows are cut around them ─────────────────────
 TAPIN=$OUT/3.tracks.odb
 if [ -n "$MACRO_PLACEMENT" ]; then
   step "3m · macro placement — each macro where $MACRO_PLACEMENT puts it, fixed"
   "$ODB" manual-macro-placement --input "$OUT/3.tracks.odb" --output "$OUT/3m.macros.odb" \
-         --placement "$MACRO_PLACEMENT" --fixed 2>&1 | sed 's/^/  /'
+         --placement "$MACRO_PLACEMENT" --fixed 2>&1 | sed -u 's/^/  /'
   [ "${PIPESTATUS[0]}" -eq 0 ] || { echo "macro placement failed" >&2; exit 1; }
   TAPIN=$OUT/3m.macros.odb
 fi
@@ -266,7 +270,7 @@ step "4 · tap — cut the rows, place endcaps and well taps"
 HALO=()
 if [ -n "$MACRO_HALO" ]; then read -r HX HY <<<"$MACRO_HALO"; HALO=(--halo-width-x "$HX" --halo-width-y "$HY"); fi
 "$TAP" tapcell "$TAPIN" --tapcell-master "$TAPCELL" --endcap-master "$ENDCAP" \
-       --distance "$TAPDIST" "${HALO[@]}" --out-odb "$OUT/4.tap.odb" 2>&1 | sed 's/^/  /'
+       --distance "$TAPDIST" "${HALO[@]}" --out-odb "$OUT/4.tap.odb" 2>&1 | sed -u 's/^/  /'
 
 # 5 ── the supply nets ───────────────────────────────────────────────────────────────────────
 # Without this there are no supply nets to build a grid on, and step 6 has nothing to do.
@@ -275,25 +279,31 @@ CONNECT=()
 for re in "${PIN_POWER[@]}";  do CONNECT+=(--connect "$POWER:$re:.*:power");   done
 for re in "${PIN_GROUND[@]}"; do CONNECT+=(--connect "$GROUND:$re:.*:ground"); done
 "$PDN" global-connect "$OUT/4.tap.odb" "${CONNECT[@]}" \
-       --out-odb "$OUT/5.connected.odb" 2>&1 | sed 's/^/  /'
+       --out-odb "$OUT/5.connected.odb" 2>&1 | sed -u 's/^/  /'
 
 # 6 ── the power grid ────────────────────────────────────────────────────────────────────────
 step "6 · pdn generate — rails, straps and the vias between them"
 IFS=: read -r RL RW <<<"$RAIL"
 IFS=: read -r VL VW VP VO <<<"$VSTRIPE"
 IFS=: read -r HL HW HP HO <<<"$HSTRIPE"
-MGRID=()
-if [ -n "$MACRO_GRID" ]; then
-  IFS=: read -r MCELLS MH MV <<<"$MACRO_GRID"
-  MGRID=(--grid "macro:macro:c=$MCELLS:$MH,$MV" --starts-with power --connect "$VL,$HL::::::::")
-fi
+MGRID=() MN=0
+for g in ${MACRO_GRIDS[@]+"${MACRO_GRIDS[@]}"}; do
+  IFS=: read -r MCELLS MH MV MPIN <<<"$g"
+  MN=$((MN+1)); N=macro; [ $MN = 1 ] || N=macro$MN    # a name of its own for each grid
+  MGRID+=(--grid "$N:macro:c=$MCELLS:$MH,$MV" --starts-with power --connect "$VL,$HL::::::::")
+  [ -z "$MPIN" ] || MGRID+=(--connect "$MPIN,$VL::::::::")
+done
 PINS=(); [ "$PDN_PINS" = 1 ] && PINS=(--pins "$VL,$HL")
+HSTR=(--stripe "$HL:$HW:$HP:$HO:core:0:::::") HCON=(--connect "$VL,$HL::::::::")
+if [ "$HSTRIPE" = none ]; then
+  [ ${#MACRO_GRIDS[@]} = 0 ] || { echo "error: --hstripe none cannot power macros (--macro-grid needs both strap layers)." >&2; exit 2; }
+  HSTR=() HCON=(); [ "$PDN_PINS" = 1 ] && PINS=(--pins "$VL")
+fi
 "$PDN" generate "$OUT/5.connected.odb" --out-def "$OUT/6.floorplan.def" \
        --power "$POWER" --ground "$GROUND" --voltage-domains CORE --grid stdcell:core \
        --followpins "$RL:core:$RW" \
        --stripe "$VL:$VW:$VP:$VO:core:0:::::" \
-       --stripe "$HL:$HW:$HP:$HO:core:0:::::" \
-       --connect "$RL,$VL::::::::" --connect "$VL,$HL::::::::" "${MGRID[@]}" "${PINS[@]}" --trim 1 \
+       "${HSTR[@]}" --connect "$RL,$VL::::::::" "${HCON[@]}" "${MGRID[@]}" "${PINS[@]}" --trim 1 \
        > "$OUT/6.pdn.json" 2> "$OUT/6.pdn.log"
 sed 's/^/  /' "$OUT/6.pdn.log" "$OUT/6.pdn.json"
 

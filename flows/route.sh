@@ -150,6 +150,7 @@ ODB=$(eng opendb); GRT=$(eng grt); DRT=$(eng drt); ANT=$(eng ant); DPL=$(eng dpl
 supply_rules
 mkdir -p "$OUT"
 OUT=$(abspath "$OUT"); [ -n "$SDC" ] && SDC=$(abspath "$SDC")
+macros_abspath
 if [ -n "$IN_DEF" ]; then
   [ -f "$IN_DEF" ] || { echo "error: no such DEF: $IN_DEF" >&2; exit 2; }
   pdk_resolve
@@ -214,7 +215,7 @@ cat > "$OUT/r1.grt.job.json" <<EOF
 {"db": "$IN_ODB",
  "steps": [{"cmd": "set_routing_layers", "signal": ["$MINL", "$MAXL"], "clock": ["$MINL", "$MAXL"]},
            {"cmd": "global_adjustment", "value": $ADJ},
-           {"cmd": "global_route", "allow_congestion": $CONGEST},
+           {"cmd": "global_route", "verbose": true, "allow_congestion": $CONGEST},
            $REPAIR
            {"cmd": "write_guides", "path": "$OUT/r1.guides"},
            {"cmd": "write_db", "path": "$OUT/r1.grt.odb"}]}
@@ -290,7 +291,7 @@ EOF
 {"db": "$OUT/r1d.legal.odb",
  "steps": [{"cmd": "set_routing_layers", "signal": ["$MINL", "$MAXL"], "clock": ["$MINL", "$MAXL"]},
            {"cmd": "global_adjustment", "value": $ADJ},
-           {"cmd": "global_route", "allow_congestion": $CONGEST},
+           {"cmd": "global_route", "verbose": true, "allow_congestion": $CONGEST},
            {"cmd": "write_guides", "path": "$OUT/r1f.guides"},
            {"cmd": "write_db", "path": "$OUT/r1f.grt.odb"}]}
 EOF

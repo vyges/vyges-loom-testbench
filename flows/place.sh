@@ -30,6 +30,9 @@
 #   --clock-period NS     its period, nanoseconds               (required unless --sdc is given)
 #   --io-delay PCT        input/output delay, percent of the period, for the generated SDC (default 20)
 #   --sdc FILE            use these constraints instead of generating them
+#   --routability LO:HI:A  spread the cells where wires would not fit: the routing layers LO to HI,
+#                         each with the share A of its tracks kept back, as route.sh will have them
+#                         (e.g. met1:met5:0.3); default: off, the placer sees wire length alone
 #   --density D           global placement target density, 0..1  (default: the placer's, 0.7)
 #   --io-hlayer L         layer for pins on the left/right edges   (default met3)
 #   --io-vlayer L         layer for pins on the top/bottom edges   (default met2)
@@ -63,7 +66,7 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 DEF= CLOCK_PORT= CLOCK_PERIOD= IO_DELAY=20 SDC=
 IO_H=met3 IO_V=met2 SIG_RC=met2 CLK_RC=met5 SLEW=20 CAP=20
 CLKBUFS='sky130_fd_sc_hd__clkbuf_4 sky130_fd_sc_hd__clkbuf_8' ROOTBUF=sky130_fd_sc_hd__clkbuf_16
-SKIP_REPAIR=0 IDEAL_CLOCK=0 DENSITY= CLK_MAX_WL=0 DONT_USE_FILE=
+SKIP_REPAIR=0 IDEAL_CLOCK=0 DENSITY= ROUTABILITY= CLK_MAX_WL=0 DONT_USE_FILE=
 SETUP_MARGIN=0.05 HOLD_MARGIN=0.1 MAX_BUF_PCT=50 SKIP_TIMING_REPAIR=0
 MACRO_LEFS=() MACRO_LIBS=() POWER=VPWR GROUND=VGND PIN_POWER=() PIN_GROUND=()
 PDK=${VYGES_PDK:-sky130a} LIB=sky130_fd_sc_hd CORNER=tt_025C_1v80 OUT=build BIN=${VYGES_BIN:-}
@@ -76,6 +79,7 @@ while [ $# -gt 0 ]; do
     --io-delay)     IO_DELAY=$2; shift 2 ;;
     --sdc)          SDC=$2; shift 2 ;;
     --density)      DENSITY=$2; shift 2 ;;
+    --routability)  ROUTABILITY=$2; shift 2 ;;
     --io-hlayer)    IO_H=$2; shift 2 ;;
     --io-vlayer)    IO_V=$2; shift 2 ;;
     --signal-rc-layer) SIG_RC=$2; shift 2 ;;
@@ -115,11 +119,13 @@ if [ -z "$SDC" ] && { [ -z "$CLOCK_PORT" ] || [ -z "$CLOCK_PERIOD" ]; }; then
   echo "error: give --clock-port and --clock-period, or --sdc FILE." >&2; exit 2
 fi
 ODB=$(eng opendb); PPL=$(eng ppl); GPL=$(eng gpl); RSZ=$(eng rsz); DPL=$(eng dpl); CTS=$(eng cts); PDN=$(eng pdn)
+[ -z "$ROUTABILITY" ] || GRT=$(eng grt)
 supply_rules
 pdk_resolve
 dont_use_resolve
 mkdir -p "$OUT"
 OUT=$(abspath "$OUT"); [ -n "$SDC" ] && SDC=$(abspath "$SDC")
+macros_abspath
 DESIGN=$(awk '/^DESIGN /{print $2; exit}' "$DEF")
 step "$DESIGN — placement, from $DEF"
 echo "pdk:     $PDK · $LIB · $CORNER"
@@ -145,9 +151,25 @@ echo "  $(jget "$OUT/p1.ppl.json" pins_placed) of $(jget "$OUT/p1.ppl.json" pins
 # 2 ── global placement ──────────────────────────────────────────────────────────────────────
 GPL_ARGS=
 [ -n "$DENSITY" ] && GPL_ARGS="\"-density\", \"$DENSITY\""
+GPL_IN=$OUT/p1.io.odb
+if [ -n "$ROUTABILITY" ]; then
+  # The layers and what is kept back of them are the database's: the placer's congestion estimate
+  # reads them there, and the router finds the same ones later.
+  IFS=: read -r R_LO R_HI R_ADJ <<< "$ROUTABILITY"
+  step "1b · grt — the routing layers $R_LO..$R_HI, $R_ADJ of each kept back"
+  GPL_IN=$OUT/p1.layers.odb
+  cat > "$OUT/p1.layers.job.json" <<EOF
+{"db": "$OUT/p1.io.odb",
+ "steps": [{"cmd": "set_routing_layers", "signal": ["$R_LO", "$R_HI"], "clock": ["$R_LO", "$R_HI"]},
+           {"cmd": "layer_adjustment", "layers": ["$R_LO", "$R_HI"], "value": $R_ADJ},
+           {"cmd": "write_db", "path": "$GPL_IN"}]}
+EOF
+  runq "$GRT" route "$OUT/p1.layers.job.json" -o "$OUT/p1.layers.json"
+  GPL_ARGS="$GPL_ARGS${GPL_ARGS:+, }\"-routability_driven\""
+fi
 step "2 · gpl — global placement"
 cat > "$OUT/p2.gpl.job.json" <<EOF
-{"steps": [{"cmd": "read_db", "args": ["$OUT/p1.io.odb"]},
+{"steps": [{"cmd": "read_db", "args": ["$GPL_IN"]},
            {"cmd": "global_placement", "args": [$GPL_ARGS]}],
  "write_def": "$OUT/p2.gpl.def"}
 EOF
@@ -167,7 +189,7 @@ timing() {
 
 step "2b · timing — after global placement, wires estimated from it"
 def_to_odb "$PLACED" "$OUT/p2.gpl.odb"
-timing --odb "$OUT/p2.gpl.odb" --label m1.gpl 2>&1 | sed 's/^/  /'
+timing --odb "$OUT/p2.gpl.odb" --label m1.gpl 2>&1 | sed -u 's/^/  /'
 [ "${PIPESTATUS[0]}" -eq 0 ] || exit 2
 
 # 3 ── electrical repair ─────────────────────────────────────────────────────────────────────
@@ -210,9 +232,13 @@ echo "  $(jget "$OUT/p5.check.json" status): $(jget "$OUT/p5.check.json" violati
 
 # 6 ── the clock tree ────────────────────────────────────────────────────────────────────────
 step "6 · cts — clock tree synthesis"
+# Both RC layers: the longest wire a buffer may drive comes from the SIGNAL wires' resistance, and it
+# is the distance past which a clock gate is cloned. Without it that distance is 0 and every gated
+# register gets a clock gate of its own.
 cat > "$OUT/p6.cts.job.json" <<EOF
 {"steps": [{"cmd": "read_db", "args": ["$OUT/p4.legal.odb"]},
            {"cmd": "read_liberty", "args": ["$LIBERTY"]}, $(macro_lib_steps)$(dont_use_step) {"cmd": "read_sdc", "args": ["$SDC"]},
+           {"cmd": "set_wire_rc", "args": ["-signal", "-layer", "$SIG_RC"]},
            {"cmd": "set_wire_rc", "args": ["-clock", "-layer", "$CLK_RC"]},
            {"cmd": "clock_tree_synthesis", "args": ["-root_buf", "$ROOTBUF", "-buf_list", "$CLKBUFS"]}],
  "write_db": "$OUT/p6.cts.odb"}
@@ -269,7 +295,7 @@ if [ "$rc" -eq 0 ]; then
   FINAL=$OUT/p7.legal.odb
 
   step "9 · timing — the clock tree built, every clock propagated"
-  timing --odb "$FINAL" --propagated --label m2.cts 2>&1 | sed 's/^/  /'
+  timing --odb "$FINAL" --propagated --label m2.cts 2>&1 | sed -u 's/^/  /'
   [ "${PIPESTATUS[0]}" -eq 0 ] || exit 2
 fi
 
@@ -312,7 +338,7 @@ if [ "$rc" -eq 0 ] && [ "$SKIP_TIMING_REPAIR" = 0 ] && [ "$trc" -eq 0 ]; then
   [ "$crc" -eq 0 ] || exit "$crc"
   FINAL=$OUT/p10.legal.odb
   step "13 · timing — after the timing repair"
-  timing --odb "$FINAL" --propagated --label m3.rt 2>&1 | sed 's/^/  /'
+  timing --odb "$FINAL" --propagated --label m3.rt 2>&1 | sed -u 's/^/  /'
   [ "${PIPESTATUS[0]}" -eq 0 ] || exit 2
 fi
 

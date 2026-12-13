@@ -12,6 +12,8 @@
 
 export VYGES_LOG_FORMAT=${VYGES_LOG_FORMAT:-text}
 export VYGES_LOG=${VYGES_LOG:-info}
+# A line as each stage inside an engine ends, with its time and memory (0 turns them off).
+export VYGES_STAGE_TIMES=${VYGES_STAGE_TIMES:-1}
 
 PY=
 for c in python3 python; do
@@ -25,6 +27,12 @@ done
 # job or Tcl are read by that engine from ITS working directory, not the script's: a relative
 # --out of build became build/build/p0.design.sdc for the placement timer.
 abspath() { case $1 in /*) printf '%s\n' "$1" ;; *) printf '%s/%s\n' "$(cd "$(dirname "$1")" && pwd)" "$(basename "$1")" ;; esac; }
+# The hard macros' views, the same: they go into the same jobs.
+macros_abspath() {
+  local i
+  for i in "${!MACRO_LEFS[@]}"; do MACRO_LEFS[i]=$(abspath "${MACRO_LEFS[i]}"); done
+  for i in "${!MACRO_LIBS[@]}"; do MACRO_LIBS[i]=$(abspath "${MACRO_LIBS[i]}"); done
+}
 
 # Resolve every engine once and say where it came from: a flow that silently picks up a different
 # build than the reader expects is the hardest kind of difference to chase.
@@ -120,10 +128,40 @@ set_max_fanout 10 [current_design]
 EOF
 }
 
-step() { printf '\n\033[1m%s\033[0m\n' "$*"; }
+step() { printf '\n\033[1m%s\033[0m  (%s)\n' "$*" "$(date '+%Y-%m-%d %H:%M:%S')"; }
 
 # Run one engine, indent its log, and keep its exit status (a pipe would otherwise report sed's).
-runq() { "$@" 2>&1 | sed 's/^/  /'; return "${PIPESTATUS[0]}"; }
+# A long run has to be watchable while it runs:
+#   - each line is passed on as it arrives (-u: sed otherwise holds 4 KB of it when the flow's own
+#     output is a file or a pipe);
+#   - the engine's whole log is kept in $OUT/logs/<NN>-<engine>-<command>.log, numbered in run order;
+#   - every VYGES_FLOW_HEARTBEAT seconds (60; 0 for none) a line says that the engine is alive, for
+#     how long, and the CPU time and memory it has taken: some stages have nothing to print for long.
+runq() {
+  local log=/dev/null name rc beat= every=${VYGES_FLOW_HEARTBEAT:-60}
+  name=$(basename "$1")
+  if [ -n "${OUT:-}" ] && [ -d "$OUT" ]; then
+    mkdir -p "$OUT/logs"
+    log=$OUT/logs/$(printf '%02d' $(($(find "$OUT/logs" -name '*.log' | wc -l) + 1)))-$name-$(basename "${2:-run}").log
+  fi
+  if [ "$every" != 0 ]; then heartbeat "$name" "$every" & beat=$!; fi
+  # both branches: under `set -e` a failed engine must still reach the lines below
+  if "$@" 2>&1 | tee "$log" | sed -u 's/^/  /'; then rc=${PIPESTATUS[0]}; else rc=${PIPESTATUS[0]}; fi
+  if [ -n "$beat" ]; then kill "$beat" 2>/dev/null || true; wait "$beat" 2>/dev/null || true; fi
+  return "$rc"
+}
+
+# One line every $2 seconds about this script's child $1, until the script ends.
+heartbeat() {
+  local t=0
+  while sleep "$2" </dev/null >/dev/null 2>&1 && kill -0 $$ 2>/dev/null; do
+    t=$((t + $2))
+    ps -A -o ppid= -o rss= -o time= -o comm= | awk -v p=$$ -v n="$1" -v t="$t" -v now="$(date '+%H:%M:%S')" '
+      { c = $4; sub(/.*\//, "", c) }
+      $1 == p && c == substr(n, 1, length(c)) { use = sprintf(", cpu %s, %.1f GB", $3, $2 / 1048576) }
+      END { printf "  .. %s %s running %d min %02d s%s\n", now, n, t / 60, t % 60, use }'
+  done
+}
 
 # Hard macros (--macro-lef / --macro-lib): their LEFs after the cell library's, their libraries
 # after the cell library in every timing job.
