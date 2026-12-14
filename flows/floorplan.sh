@@ -59,6 +59,7 @@
 #                         strap layers connected (the macro's own supply pins carry it). PIN_LAYER
 #                         names the layer of those pins when it lies below the strap layers: the
 #                         vertical straps crossing the macro are then connected down to it
+#                         (with --hstripe none this is the only connection, so PIN_LAYER is needed)
 #                         Repeatable: one grid for each kind of macro
 #   --strip-physical      drop fillers, decaps, taps and diodes from a POST-PnR netlist first
 #   --check-def FILE      compare the rows and tracks produced against a reference DEF; exit 1 if they differ
@@ -290,13 +291,15 @@ MGRID=() MN=0
 for g in ${MACRO_GRIDS[@]+"${MACRO_GRIDS[@]}"}; do
   IFS=: read -r MCELLS MH MV MPIN <<<"$g"
   MN=$((MN+1)); N=macro; [ $MN = 1 ] || N=macro$MN    # a name of its own for each grid
-  MGRID+=(--grid "$N:macro:c=$MCELLS:$MH,$MV" --starts-with power --connect "$VL,$HL::::::::")
+  MGRID+=(--grid "$N:macro:c=$MCELLS:$MH,$MV" --starts-with power)
+  # without horizontal straps the vertical ones are the only way in, so the pins' layer must be named
+  [ "$HSTRIPE" != none ] || [ -n "$MPIN" ] || { echo "error: with --hstripe none, --macro-grid must name the macro's pin layer (CELLS:H:V:PIN_LAYER)." >&2; exit 2; }
+  [ "$HSTRIPE" = none ] || MGRID+=(--connect "$VL,$HL::::::::")
   [ -z "$MPIN" ] || MGRID+=(--connect "$MPIN,$VL::::::::")
 done
 PINS=(); [ "$PDN_PINS" = 1 ] && PINS=(--pins "$VL,$HL")
 HSTR=(--stripe "$HL:$HW:$HP:$HO:core:0:::::") HCON=(--connect "$VL,$HL::::::::")
 if [ "$HSTRIPE" = none ]; then
-  [ ${#MACRO_GRIDS[@]} = 0 ] || { echo "error: --hstripe none cannot power macros (--macro-grid needs both strap layers)." >&2; exit 2; }
   HSTR=() HCON=(); [ "$PDN_PINS" = 1 ] && PINS=(--pins "$VL")
 fi
 "$PDN" generate "$OUT/5.connected.odb" --out-def "$OUT/6.floorplan.def" \
