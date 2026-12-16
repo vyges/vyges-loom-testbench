@@ -20,7 +20,9 @@
 # line), write-gds drops every layer map target outside the list, and the layout written is
 # checked against it: a pair off the list is REFUSED. On a multi-patterned technology the layout is
 # also checked for shapes on the pairs the map sends UNCOLOURED shapes of those layers to (cell
-# metal included, which the colour step does not see).
+# metal included) that no coloured metal covers. A library that leaves a layer's metal uncoloured for
+# whoever places the cells needs `--colour-cell-metal LAYER` in --colour-options: the colour step
+# then gives each placed box a mask (<name>.cell-masks.txt) and write-gds draws it over the cell.
 #
 #   ./flows/stream-out.sh --lef tech.lef --lef cells.lef --def build/routed.def \
 #                         --map pdk.map --gds cells.gds --output build/top.gds [--allowed-pairs pairs.txt]
@@ -38,7 +40,7 @@
 #
 # Next to --output it writes <name>.routed.odb, <name>.coloured.odb (when anything was coloured),
 # <name>.color-masks.json, <name>.color-masks.events.jsonl (the log: one event per finding, the
-# causes before what follows from them) and <name>.layers.json.
+# causes before what follows from them), <name>.cell-masks.txt and <name>.layers.json.
 #
 # EXIT STATUS: 0 written and every check clean · 1 written, with colour findings standing (same-mask
 # spacing, off-track or wrong-way shapes, odd cycles: see <name>.color-masks.json) · 2 bad input or
@@ -123,7 +125,7 @@ runq "$ODB" import "${LEF_ARGS[@]}" --def "$DEF" --output "$BASE.routed.odb"
 # The colour step refuses (exit 3) a shape it leaves uncoloured; that ends the run here.
 rc=0
 VYGES_LOG_FORMAT=json "$ODB" color-masks --input "$BASE.routed.odb" --output "$BASE.coloured.odb" --lef "${LEFS[0]}" \
-  ${COLOUR_OPTS[@]+"${COLOUR_OPTS[@]}"} --require-coloured --report "$BASE.color-masks.json" > /dev/null 2> "$BASE.color-masks.events.jsonl" || rc=$?
+  ${COLOUR_OPTS[@]+"${COLOUR_OPTS[@]}"} --cell-masks "$BASE.cell-masks.txt" --require-coloured --report "$BASE.color-masks.json" > /dev/null 2> "$BASE.color-masks.events.jsonl" || rc=$?
 show_events "$BASE.color-masks.events.jsonl"
 if [ "$rc" = 3 ]; then
   echo "REFUSED: a shape on a multi-patterned layer has no mask colour; see $BASE.color-masks.json" >&2
@@ -145,7 +147,7 @@ case $STATUS in
 esac
 
 step "write-gds — $OUTPUT"
-runq "$ODB" write-gds "${SRC[@]}" --map "$MAP" "${PAIRS[@]+"${PAIRS[@]}"}" "${GDS_ARGS[@]}" --output "$OUTPUT"
+runq "$ODB" write-gds "${SRC[@]}" --map "$MAP" "${PAIRS[@]+"${PAIRS[@]}"}" "${GDS_ARGS[@]}" --cell-masks "$BASE.cell-masks.txt" --output "$OUTPUT"
 
 # The layout written, read back by a reader that shares no code with the writer.
 CHECK=()
